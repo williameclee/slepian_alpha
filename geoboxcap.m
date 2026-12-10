@@ -12,6 +12,7 @@
 % dom        'africa',  'eurasia',  'namerica', 'australia', 'greenland',
 %            'samerica', 'amazon', 'orinoco', 'gpsnamerica', 'antarctica'
 %            OR: [lon lat] an ordered list defining a closed curve [degrees]
+%            OR: a ULMO named geographical region (ulmo.GeoRegion)
 % N          The splining smoothness of the geographical boundary [default: 10]
 % meshSize     The resolution of the underlying spatial grid [default: Nyquist]
 % act        1 Actually perform the calculations [default]
@@ -45,7 +46,7 @@ function varargout = geoboxcap(varargin)
     p = inputParser;
     addOptional(p, 'L', 18);
     addOptional(p, 'Domain', 'australia', ...
-        @(x) (ischar(x) || iscell(x)));
+        @(x) (ischar(x) || iscell(x) || isa(x, 'GeoDomain')));
     addOptional(p, 'Upscale', 1);
     addOptional(p, 'MeshSize', -1);
     addOptional(p, 'act', 1);
@@ -130,6 +131,21 @@ function varargout = geoboxcap(varargin)
             XY = feval(dom{1}, dom{3}, dom{5});
         end
 
+    elseif isa(dom, 'GeoDomain')
+        XY = dom.Lonlat(180);
+
+        if isa(dom, 'ulmo.region.GeoRegion')
+            simplifyOceanBoundary = ismember(dom.Name, ["oceans", "alloceans"]);
+        else
+            % Earlier ULMO checkouts expose these regions through DisplayName.
+            simplifyOceanBoundary = ismember(string(dom.DisplayName), ...
+                [string(domainname('oceans')), string(domainname('alloceans'))]);
+        end
+
+        if simplifyOceanBoundary
+            [X, Y] = boundary(simplify(polyshape(XY)));
+            XY = [X, Y];
+        end
     else
         % Get the coordinates as defined from the input in degrees
         XY = dom;
@@ -142,7 +158,7 @@ function varargout = geoboxcap(varargin)
     end
 
     %% Find data file
-    [dataFile, fileExists] = getoutputfile(L, dom, upscale, meshSize, lonc, latc, isInverted);
+    [dataFile, fileExists] = getoutputfile(L, dom, upscale, meshSize, lonc, latc, isInverted, act);
 
     if fileExists && ~forceNew
         fprintf('GEOBOXCAP loading %s \n', dataFile)
@@ -271,7 +287,7 @@ function plotbox(LON, LAT, XY, XYor, lmcosi)
     hold off
 end
 
-function [dataFile, fileExists] = getoutputfile(L, dom, upscale, meshSize, lonc, latc, isInverted)
+function [dataFile, fileExists] = getoutputfile(L, dom, upscale, meshSize, lonc, latc, isInverted, act)
     dataFolder = fullfile(getenv('GEOBOXCAP'));
 
     if isempty(dataFolder)
@@ -283,37 +299,28 @@ function [dataFile, fileExists] = getoutputfile(L, dom, upscale, meshSize, lonc,
         mkdir(dataFolder)
     end
 
-    % dataFileAttrXY = cell(1, 5);
-
-    if isInverted
-
-        if iscell(dom)
-            dataFileAttrXY = ['I', capitalise(dom{1})];
-        else
-            dataFileAttrXY = ['I', capitalise(dom)];
+    if isa(dom, 'GeoDomain')
+        dataFileAttrXY = [dom.Id, '-', num2str(L)];
+        if act ~= 1
+            dataFileAttrXY = [dataFileAttrXY, '-mask'];
         end
-
     else
-
         if iscell(dom)
             dataFileAttrXY = capitalise(dom{1});
+            if length(dom) >= 3
+                dataFileAttrXY = [dataFileAttrXY, dataattrchar("Buffer", dom{3:end})];
+            elseif length(dom) >= 2
+                dataFileAttrXY = [dataFileAttrXY, dataattrchar("Buffer", dom{2})];
+            end
         else
             dataFileAttrXY = capitalise(dom);
         end
-
+        dataFileAttrXY = [dataFileAttrXY, '-', num2str(upscale), '-', num2str(L)];
     end
 
-    if iscell(dom)
-
-        if length(dom) >= 3
-            dataFileAttrXY = [dataFileAttrXY, dataattrchar("Buffer", dom{3:end})];
-        elseif length(dom) >= 2
-            dataFileAttrXY = [dataFileAttrXY, dataattrchar("Buffer", dom{2})];
-        end
-
+    if isInverted
+        dataFileAttrXY = ['I', dataFileAttrXY];
     end
-
-    dataFileAttrXY = [dataFileAttrXY, '-', num2str(upscale), '-', num2str(L)];
 
     dataFileAttrRes = cell(1, 3);
     dataFileAttrRes{1} = num2str(meshSize);
